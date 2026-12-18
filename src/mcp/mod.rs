@@ -35,6 +35,8 @@ pub mod tools;
 pub mod tools_extra;
 pub mod tree;
 pub mod tunnel;
+#[cfg(target_os = "android")]
+mod quick_connect;
 pub mod ui;
 
 use std::collections::VecDeque;
@@ -170,6 +172,10 @@ pub struct Mcp {
     open_chatgpt_until: Option<Instant>,
     pub tunnel: Option<tunnel::PublicTunnel>,
     https_tunnel: Option<https_relay::HttpsTunnel>,
+    #[cfg(target_os = "android")]
+    quick_tunnel: Option<quick_connect::QuickConnect>,
+    #[cfg(target_os = "android")]
+    quick_error: Option<String>,
     pub tab: ui::Tab,
     pub output: OutputMirror,
     next_id: u64,
@@ -202,6 +208,10 @@ impl Default for Mcp {
             open_chatgpt_until: None,
             tunnel: None,
             https_tunnel: None,
+            #[cfg(target_os = "android")]
+            quick_tunnel: None,
+            #[cfg(target_os = "android")]
+            quick_error: None,
             tab: ui::Tab::Connect,
             output: OutputMirror::default(),
             next_id: 1,
@@ -319,6 +329,34 @@ impl Mcp {
         }
     }
 
+    #[cfg(target_os = "android")]
+    fn start_quick_tunnel(&mut self, ctx: &egui::Context) {
+        self.quick_tunnel = None;
+        self.quick_error = None;
+        let executable = match quick_connect::QuickConnect::bundled_executable() {
+            Ok(executable) => executable,
+            Err(error) => {
+                self.quick_error = Some(error);
+                return;
+            }
+        };
+        self.error = None;
+        self.settings.enabled = true;
+        self.settings.require_token = true;
+        self.sync_server(ctx);
+        if let Some(port) = self.port() {
+            match quick_connect::QuickConnect::start(executable, port, self.shared.clone()) {
+                Ok(tunnel) => {
+                    self.quick_tunnel = Some(tunnel);
+                    self.save_settings();
+                }
+                Err(error) => self.quick_error = Some(error),
+            }
+        } else {
+            self.quick_error = Some(self.error.clone().unwrap_or_else(|| "Could not start the local MCP relay.".into()));
+        }
+    }
+
     fn disconnect_web_tunnel(&mut self, ctx: &egui::Context) {
         self.open_chatgpt_until = None;
         self.settings.keep_connected = false;
@@ -410,6 +448,8 @@ impl Mcp {
             let mut s = self.shared.lock().unwrap();
             s.token = self.settings.token.clone();
             s.require_token = self.settings.require_token || self.tunnel.is_some() || self.https_tunnel.is_some();
+            #[cfg(target_os = "android")]
+            { s.require_token |= self.quick_tunnel.is_some(); }
             s.ctx = Some(ctx.clone());
         }
         // A port change restarts it.
@@ -436,6 +476,8 @@ impl Mcp {
     fn stop_server(&mut self) {
         self.tunnel = None;
         self.https_tunnel = None;
+        #[cfg(target_os = "android")]
+        { self.quick_tunnel = None; }
         self.server = None;
         self.sync_android_foreground_service();
         self.shared.lock().unwrap().clients.clear();

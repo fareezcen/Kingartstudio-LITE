@@ -12,6 +12,14 @@ Kingartstudio (Kindergarten Studio) is a compact Android editor for Roblox proje
 
 Kingartstudio reuses the same private link when it restores an opted-in session. Android can stop services after app termination, a force stop, or system restrictions. Keep the project open and the service active during remote work.
 
+### Optional MCP QuickConnect
+
+In an APK with Cloudflared bundled, tap **AI → Auto Setup HTTPS**. The app starts its authenticated local MCP server, opens a Cloudflare Quick Tunnel, and shows the HTTPS endpoint once MCP responds. **Copy Endpoint** provides a private URL for web connectors. **Copy MCP Configuration** copies Streamable HTTP configuration with a bearer header. Keep both private. No Cloudflare token or AI API key is required.
+
+**Stop Tunnel** closes the public connection. **Reconnect** starts a new tunnel with a new URL, which must be updated in the external client. Android's foreground service keeps the connection available while the app process is alive. Quick Tunnels are temporary and do not support SSE. The MCP server uses JSON responses over Streamable HTTP. The existing self-hosted relay remains available for a fixed URL.
+
+To bundle Cloudflared, use Go 1.24.11 and run `tools/android/build-kingart-cloudflared.sh <abi>` for each desired ABI. Then set `KINGART_WITH_CLOUDFLARED=1` when packaging the APK. The build pins Cloudflared to a specific upstream revision and packages it as an Android PIE executable in the installer's native library directory. This increases the APK size. The regular APK can still be built without the executable.
+
 ## Android downloads
 
 Use the smallest APK that matches your device. The universal APK is available for devices whose architecture is unknown. All builds require Android 8.0 (API 26) or newer.

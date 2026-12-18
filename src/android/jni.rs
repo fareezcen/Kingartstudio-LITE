@@ -1247,3 +1247,13 @@ pub fn set_mcp_foreground_service_active(active: bool) {
         note_mcp_foreground_service(false);
     }
 }
+
+/// Directory populated by Android's package installer for this device ABI.
+pub(crate) fn native_library_dir() -> Result<std::path::PathBuf> {
+    with_activity(|env, activity| {
+        let info = env.call_method(activity, jni_str!("getApplicationInfo"), jni_sig!("()Landroid/content/pm/ApplicationInfo;"), &[])?.l()?;
+        let directory = env.get_field(&info, jni_str!("nativeLibraryDir"), jni_sig!("Ljava/lang/String;"))?.l()?;
+        let directory = env.as_cast::<jni::objects::JString>(&directory)?;
+        Ok(std::path::PathBuf::from((*directory).to_string()))
+    })
+}

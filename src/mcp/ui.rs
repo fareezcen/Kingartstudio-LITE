@@ -735,10 +735,55 @@ impl Editor {
     }
 
     fn mcp_connect_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
+        #[cfg(target_os = "android")]
+        self.quick_connect_ui(ui, t);
         self.chatgpt_connection_ui(ui, t);
         ui.add_space(8.0);
         egui::CollapsingHeader::new("Link controls and other clients")
             .show(ui, |ui| self.mcp_advanced_connect_ui(ui, t));
+    }
+
+    #[cfg(target_os = "android")]
+    fn quick_connect_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
+        let tunnel = self.mcp.quick_tunnel.as_ref();
+        let running = tunnel.is_some();
+        let status = tunnel.map(|tunnel| tunnel.status()).unwrap_or_default();
+        if running {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        card_frame(t).show(ui, |ui| {
+            ui.heading("MCP QuickConnect");
+            let tunnel_label = if status.endpoint.is_some() { "Connected" } else if running { "Connecting" } else { "Disconnected" };
+            let relay = if self.mcp.port().is_some() { "Running" } else { "Stopped" };
+            ui.label(format!("Tunnel: {tunnel_label} · MCP Relay: {relay}"));
+            if let Some(error) = self.mcp.quick_error.as_ref().or(status.error.as_ref()) {
+                ui.colored_label(t.warning, error);
+            }
+            if let Some(url) = &status.endpoint {
+                ui.monospace(url);
+                let token = &self.mcp.settings.token;
+                let private = connector_url(url, token);
+                let config = snippets(url, Some(token));
+                ui.horizontal_wrapped(|ui| {
+                    copy_button(ui, t, "quick_endpoint", "Copy Endpoint", &private, true);
+                    copy_button(ui, t, "quick_configuration", "Copy MCP Configuration", &config.json_http, false);
+                });
+                ui.small("The copied link and configuration grant access. Keep them private. A new tunnel gets a new URL.");
+            }
+            ui.horizontal_wrapped(|ui| {
+                if running {
+                    if ui.button("Stop Tunnel").clicked() {
+                        self.mcp.quick_tunnel = None;
+                    }
+                    if ui.button("Reconnect").clicked() {
+                        self.mcp.start_quick_tunnel(ui.ctx());
+                    }
+                } else if ui.button("Auto Setup HTTPS").clicked() {
+                    self.mcp.start_quick_tunnel(ui.ctx());
+                }
+            });
+        });
+        ui.add_space(8.0);
     }
 
     fn chatgpt_connection_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {

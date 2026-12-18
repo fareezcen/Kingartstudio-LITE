@@ -52,15 +52,20 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: ndk;29.0.14206865
-      - name: Build Kingartstudio library
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.11'
+          cache: false
+      - name: Build Kingartstudio and Cloudflared
         env:
           KINGART_NATIVE_ONLY: "1"
           ANDROID_ABI: ${{ matrix.abi }}
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           tools/android/build-kingartstudio.sh "$ANDROID_ABI"
+          tools/android/build-kingart-cloudflared.sh "$ANDROID_ABI"
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.abi }}
-          path: target/kingart-native/${{ matrix.abi }}/librustudio_android.so
+          path: target/kingart-native/${{ matrix.abi }}/
           if-no-files-found: error

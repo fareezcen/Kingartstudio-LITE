@@ -22,6 +22,7 @@ fi
 
 declare -A seen
 native_libraries=()
+cloudflared=()
 for abi in "$@"; do
     case "$abi" in
         arm64-v8a) triple=aarch64-linux-android; driver=aarch64-linux-android ;;
@@ -72,6 +73,12 @@ if (len(header) != 20 or header[:4] != b"\x7fELF" or header[5] != 1
     raise SystemExit(f"{library} is not an ELF library for {abi}")
 PY
     native_libraries+=("$abi" "$native_lib")
+    if [[ "${KINGART_WITH_CLOUDFLARED:-0}" == 1 ]]; then
+        helper="$abi_dir/$abi/libcloudflared.so"
+        test -s "$helper" && test -s "$abi_dir/$abi/cloudflared-LICENSE"
+        cloudflared+=("$abi" "$helper")
+        license="$abi_dir/$abi/cloudflared-LICENSE"
+    fi
 done
 
 if [[ "${KINGART_NATIVE_ONLY:-0}" == 1 ]]; then
@@ -91,6 +98,9 @@ mkdir -p "$stage"/{classes,dex,res/drawable,assets}
 python3 tools/android/kingart-manifest.py crates/rustudio-android/manifest.yaml "$stage/AndroidManifest.xml"
 cp assets/icons/kingartstudio-512.png "$stage/res/drawable/app_icon.png"
 cp api-dump.json "$stage/assets/"
+if [[ -n "${license:-}" ]]; then
+    cp "$license" "$stage/assets/cloudflared-LICENSE"
+fi
 
 javac --release 11 -classpath "$android_jar" -d "$stage/classes" \
     crates/rustudio-android/java/com/logosforgestudios/rustudio/*.java
@@ -101,7 +111,7 @@ mapfile -d '' -t classes < <(find "$stage/classes" -name '*.class' -print0)
 "$build_tools/aapt2" link -I "$android_jar" --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" -o "$stage/base.apk" "$stage/resources.zip"
 
-python3 - "$stage" "${native_libraries[@]}" <<'PY'
+python3 - "$stage" "${native_libraries[@]}" -- "${cloudflared[@]}" <<'PY'
 from pathlib import Path
 import sys
 import zipfile
@@ -110,8 +120,11 @@ stage = Path(sys.argv[1])
 with zipfile.ZipFile(stage / "base.apk", "a", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as apk:
     for dex in sorted((stage / "dex").glob("classes*.dex")):
         apk.write(dex, dex.name, compress_type=zipfile.ZIP_STORED)
-    for abi, library in zip(sys.argv[2::2], sys.argv[3::2]):
-        apk.write(library, f"lib/{abi}/librustudio_android.so")
+    separator = sys.argv.index("--")
+    for args, filename in [(sys.argv[2:separator], "librustudio_android.so"),
+                           (sys.argv[separator + 1:], "libcloudflared.so")]:
+        for abi, library in zip(args[::2], args[1::2]):
+            apk.write(library, f"lib/{abi}/{filename}")
 PY
 
 "$build_tools/zipalign" -P 16 -f 4 "$stage/base.apk" "$stage/aligned.apk"
