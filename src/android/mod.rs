@@ -282,15 +282,15 @@ pub fn run(app: AndroidApp) {
     // status 101 (Rust's for a panic), so the exit-info tells a crash
     // from a close.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eframe::run_native(
+        crate::native_loop::run(
             "Kingartstudio",
             options,
-            Box::new(move |cc| {
+            move |cc| {
                 lifecycle::note_context(&cc.egui_ctx);
                 let mut app = crate::app::RustudioApp::new(cc, open, crate::app::Harness::interactive(), false);
                 touch::setup(&mut app, &cc.egui_ctx);
                 Ok(Box::new(app))
-            }),
+            },
         )
     }));
     perf_hint::stop();

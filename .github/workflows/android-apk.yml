@@ -18,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  KINGART_RELAY_URL: ${{ vars.KINGART_RELAY_URL }}
   XBUILD_REV: e67b501cbe0e9ca5436c223aa7ec0fe5e27544d1
 
 jobs:

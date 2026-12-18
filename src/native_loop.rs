@@ -33,6 +33,15 @@ impl App for SharedApp {
     fn on_exit(&mut self) {
         self.0.borrow_mut().on_exit();
     }
+
+    #[cfg(target_os = "android")]
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.0.borrow_mut().save(storage);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        self.0.borrow().clear_color(visuals)
+    }
 }
 
 pub fn run(
@@ -43,6 +52,13 @@ pub fn run(
     ) -> Result<Box<RustudioApp>, Box<dyn std::error::Error + Send + Sync>>,
 ) -> eframe::Result {
     let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        let activity = options.android_app.take()
+            .ok_or_else(|| eframe::Error::AppCreation("Missing Android activity".into()))?;
+        builder.with_android_app(activity);
+    }
     if let Some(hook) = options.event_loop_builder.take() {
         hook(&mut builder);
     }
@@ -123,6 +139,10 @@ impl ApplicationHandler<UserEvent> for NativeLoop<'_> {
         self.idle_since = None;
         self.redraw_wanted = None;
         self.eframe.resumed(event_loop);
+        #[cfg(target_os = "android")]
+        if let Some(app) = self.app_handle.borrow().as_ref().and_then(Weak::upgrade) {
+            app.borrow().ed.mcp.sync_android_foreground_service();
+        }
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
@@ -252,22 +272,15 @@ impl ApplicationHandler<UserEvent> for NativeLoop<'_> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if cfg!(any(target_os = "ios", target_os = "android")) && self.suspended {
-            #[cfg(target_os = "android")]
-            if let Some(app) = self.app_handle.borrow().as_ref().and_then(Weak::upgrade) {
-                if let Ok(mut app) = app.try_borrow_mut() {
-                    let now = Instant::now();
-                    if let Some(deadline) = app.tick_between_frames(now, true) {
-                        let min_floor = if app.ed.mcp.has_urgent_work() {
-                            Duration::from_millis(25)
-                        } else {
-                            Duration::from_millis(100)
-                        };
-                        event_loop.set_control_flow(ControlFlow::WaitUntil(deadline.max(now + min_floor)));
-                        return;
-                    }
-                }
-            }
+        #[cfg(target_os = "android")]
+        if self.suspended || crate::android::lifecycle::is_backgrounded() {
+            let deadline = self.app_handle.borrow().as_ref().and_then(Weak::upgrade)
+                .and_then(|app| app.borrow_mut().android_background_tick(Instant::now()));
+            event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        if self.suspended {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }

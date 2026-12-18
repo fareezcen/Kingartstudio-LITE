@@ -24,6 +24,8 @@ public class McpForegroundService extends Service {
     private static final String CHANNEL_NAME = "Kingartstudio MCP Server";
     private static final String CHANNEL_DESC = "MCP server running in background";
     private static final int NOTIFICATION_ID = 0x52534D43;
+    static volatile boolean running;
+    private static native void nativeMcpServiceState(boolean active);
 
     @Override
     public void onCreate() {
@@ -38,7 +40,9 @@ public class McpForegroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!startForegroundSafe()) {
+        running = startForegroundSafe();
+        nativeMcpServiceState(running);
+        if (!running) {
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -53,6 +57,8 @@ public class McpForegroundService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
+        nativeMcpServiceState(false);
         stopForegroundSafe();
         super.onDestroy();
     }

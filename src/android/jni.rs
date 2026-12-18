@@ -1216,13 +1216,22 @@ pub fn exit_app() {
 
 static MCP_FOREGROUND_SERVICE_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+static MCP_FOREGROUND_SERVICE_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn note_mcp_foreground_service(active: bool) {
+    MCP_FOREGROUND_SERVICE_ACTIVE.store(active, std::sync::atomic::Ordering::Release);
+    if !active {
+        MCP_FOREGROUND_SERVICE_REQUESTED.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 pub fn is_mcp_foreground_service_active() -> bool {
     MCP_FOREGROUND_SERVICE_ACTIVE.load(std::sync::atomic::Ordering::Acquire)
 }
 
 pub fn set_mcp_foreground_service_active(active: bool) {
-    let prev = MCP_FOREGROUND_SERVICE_ACTIVE.swap(active, std::sync::atomic::Ordering::AcqRel);
+    let prev = MCP_FOREGROUND_SERVICE_REQUESTED.swap(active, std::sync::atomic::Ordering::AcqRel);
     if prev == active {
         return;
     }
@@ -1230,12 +1239,11 @@ pub fn set_mcp_foreground_service_active(active: bool) {
         env.call_method(
             activity,
             jni_str!("setMcpForegroundServiceActive"),
-            jni_sig!("(Z)V"),
+            jni_sig!("(Z)Z"),
             &[JValue::Bool(active)],
-        )?;
-        Ok(())
+        )?.z()
     });
-    if res.is_err() && active {
-        MCP_FOREGROUND_SERVICE_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    if !res.unwrap_or(false) || !active {
+        note_mcp_foreground_service(false);
     }
 }

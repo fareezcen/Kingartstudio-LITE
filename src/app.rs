@@ -5709,6 +5709,28 @@ impl RustudioApp {
         [plugins, sim, mcp].into_iter().flatten().min()
     }
 
+    /// Keep the editor on its own thread when Android has removed the surface.
+    #[cfg(target_os = "android")]
+    pub(crate) fn android_background_tick(&mut self, now: Instant) -> Option<Instant> {
+        if !crate::android::jni::is_mcp_foreground_service_active() || self.ed.mcp.port().is_none() {
+            return None;
+        }
+        let ctx = self.egui_ctx.clone()?;
+        self.ed.poll_local_load();
+        if self.ed.game.is_starting_play() {
+            self.ed.poll_pending_play_start(&ctx);
+        }
+        let sim = self.hidden_tick(now);
+        if sim.is_none() {
+            self.ed.cloud_poll(&ctx);
+        }
+        let plugins = self.tick_plugins_between_frames(now);
+        let mcp = self.hidden_mcp_tick(now);
+        let maintenance = now + std::time::Duration::from_millis(250);
+        [sim, plugins, mcp, Some(maintenance)].into_iter().flatten().min()
+            .map(|deadline| deadline.max(now + HIDDEN_MCP_INTERVAL))
+    }
+
     /// MCP calls in a hidden window: run from the event loop when the surface gets no frames.
     fn hidden_mcp_tick(&mut self, now: Instant) -> Option<Instant> {
         let ctx = self.egui_ctx.clone()?;
@@ -5825,12 +5847,7 @@ impl RustudioApp {
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         // A display frame ends here and the next begins (the profiler gathers
         // every thread's records at this boundary).
-        #[cfg(not(target_os = "android"))]
         let native_frames = crate::native_loop::NATIVE_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
-        // (the Android activity runs eframe's own loop, src/android/mod.rs:
-        // no native_loop to mark the frames, so they are marked here)
-        #[cfg(target_os = "android")]
-        let native_frames = false;
         if !native_frames {
             rustudio_core::profiler::frame(rustudio_core::profiler::FrameKind::Render);
         }
@@ -6033,9 +6050,6 @@ impl RustudioApp {
         // The CPU governor's frame hint (src/android/perf_hint.rs): the
         // last frame's time on the CPU (eframe's, without the wait for the
         // display) against this frame's budget, the display's period.
-        // (Performance > Editor frame limit is native_loop.rs's pacing,
-        // which the activity's eframe loop hasn't: vsync sets the rate on
-        // a phone.)
         #[cfg(target_os = "android")]
         if let Some(cpu) = self.cpu_usage {
             let hz = if self.refresh_hz > 1.0 { self.refresh_hz } else { 60.0 };
@@ -6410,7 +6424,9 @@ impl RustudioApp {
                                 .color(theme::current().text),
                         );
                         ui.add_space(6.0);
-                        ed.studio_menu_bar(ui);
+                        if !cfg!(target_os = "android") || !ed.ui.ribbon_collapsed {
+                            ed.studio_menu_bar(ui);
+                        }
                     });
                 });
             let mr = menu_resp.response.rect;
@@ -6423,6 +6439,11 @@ impl RustudioApp {
                 )
                 .show(ui, |ui| {
                     let _p = rustudio_core::bench::scope("test_toolbar");
+                    #[cfg(target_os = "android")]
+                    if ed.ui.ribbon_collapsed {
+                        ed.kingartstudio_toolbar(ui);
+                        return;
+                    }
                     ed.studio_top_row(ui);
                 });
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("rustudio_testbar_rect"), testbar_resp.response.rect));

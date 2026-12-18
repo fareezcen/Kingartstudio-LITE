@@ -175,6 +175,57 @@ fn top_bar_cached_widths(ui: &mut egui::Ui, pal: &theme::ThemePalette) -> TopBar
 }
 
 impl Editor {
+    #[cfg(target_os = "android")]
+    pub(crate) fn kingartstudio_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 32.0;
+            ui.add_enabled_ui(self.action_state("open").0, |ui| {
+                ui.menu_button("Project", |ui| {
+                    for (label, action) in [
+                        ("New", "new"),
+                        ("Open file", "open"),
+                        ("Open from Roblox", "open_roblox"),
+                        ("Save to file", "save"),
+                        ("Save to Roblox", "save_roblox"),
+                    ] {
+                        if ui.add_enabled(self.action_state(action).0, egui::Button::new(label)).clicked() {
+                            ui.close();
+                            self.run_action(action);
+                        }
+                    }
+                });
+            });
+            ui.menu_button("Edit", |ui| {
+                for (label, action) in [
+                    ("Explorer", "panel_explorer"),
+                    ("Properties", "panel_properties"),
+                    ("Undo", "undo"),
+                    ("Redo", "redo"),
+                ] {
+                    if ui.add_enabled(self.action_state(action).0, egui::Button::new(label)).clicked() {
+                        ui.close();
+                        self.run_action(action);
+                    }
+                }
+            });
+            let playing = self.game.play.is_some() || self.game.is_starting_play();
+            let (label, action) = if playing { ("Stop", "stop") } else { ("Play", "test") };
+            if ui.button(label).clicked() {
+                self.run_action(action);
+            }
+            if ui.add_enabled(!playing && self.action_state("publish").0, egui::Button::new("Publish")).clicked() {
+                self.run_action("publish");
+            }
+            if ui.button("Roblox Account").clicked() {
+                self.run_action("account");
+            }
+            self.mcp_top_button(ui);
+            if ui.button("All tools").clicked() {
+                self.ui.ribbon_collapsed = false;
+            }
+        });
+    }
+
     /// Under the menus: run type, Play / Pause / Stop, the ribbon tabs in
     /// the middle, the account at the right (Studio's layout).
     ///

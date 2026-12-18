@@ -37,7 +37,6 @@ pub mod macos;
 pub mod cloud_ui;
 pub mod join_ui;
 pub mod app;
-#[cfg(not(target_os = "android"))]
 mod native_loop;
 #[cfg(target_os = "android")]
 pub mod android;

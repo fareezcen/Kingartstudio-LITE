@@ -154,6 +154,8 @@ pub struct McpSettings {
     pub relay_url: String,
     /// Optional HTTPS relay for the outbound-only Kingartstudio transport.
     pub kingart_relay: String,
+    /// Restore the user's opted-in HTTPS session when the editor reopens.
+    pub keep_connected: bool,
     pub groups: Groups,
     pub confirm: Confirm,
 }
@@ -171,7 +173,8 @@ impl Default for McpSettings {
             token: String::new(),
             connect_code: String::new(),
             relay_url: default_relay_url(),
-            kingart_relay: String::new(),
+            kingart_relay: option_env!("KINGART_RELAY_URL").unwrap_or("").trim().to_owned(),
+            keep_connected: false,
             groups: Groups::default(),
             confirm: Confirm::Live,
         }
@@ -207,6 +210,9 @@ impl McpSettings {
             s.connect_code = new_connect_code();
         }
         s.relay_url = normalize_relay_url(&s.relay_url);
+        if s.kingart_relay.trim().is_empty() {
+            s.kingart_relay = option_env!("KINGART_RELAY_URL").unwrap_or("").trim().to_owned();
+        }
         s
     }
 
@@ -324,6 +330,7 @@ mod tests {
     fn defaults_keep_live_writes_off_and_make_a_token() {
         let s = McpSettings::load(None);
         assert!(!s.enabled);
+        assert!(!s.keep_connected);
         assert!(s.groups.read && s.groups.edit && !s.groups.live);
         assert_eq!(s.confirm, Confirm::Live);
         assert_eq!(s.token.len(), 32);
@@ -371,6 +378,8 @@ mod tests {
         let file = dir.join("mcp.json");
         let mut s = McpSettings::load(None);
         s.enabled = true;
+        s.keep_connected = true;
+        s.kingart_relay = "https://relay.example.test".into();
         s.port = 45000;
         s.groups.live = true;
         s.confirm = Confirm::Writes;
@@ -383,6 +392,8 @@ mod tests {
         let back = McpSettings::load(Some(&file));
         assert_eq!(back, s);
         assert_eq!(back.connect_code, s.connect_code);
+        assert!(back.keep_connected);
+        assert_eq!(back.kingart_relay, "https://relay.example.test");
         assert_eq!(back.relay_url, "https://custom-relay.vercel.app");
         #[cfg(unix)]
         {
@@ -396,6 +407,12 @@ mod tests {
         assert_eq!(partial.connect_code.len(), 100);
         assert!(partial.connect_code.starts_with("rs_"));
         assert_eq!(partial.relay_url, DEFAULT_RELAY_URL);
+        assert!(!partial.keep_connected);
+        std::fs::write(&file, r#"{ "kingart_relay": "" }"#).unwrap();
+        assert_eq!(
+            McpSettings::load(Some(&file)).kingart_relay,
+            option_env!("KINGART_RELAY_URL").unwrap_or("").trim()
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -167,6 +167,7 @@ pub struct Mcp {
     /// Calls waiting for the person: (job, activity id, asked at).
     pub(crate) confirm: VecDeque<(Job, u64, Instant)>,
     pub panel_open: bool,
+    open_chatgpt_until: Option<Instant>,
     pub tunnel: Option<tunnel::PublicTunnel>,
     https_tunnel: Option<https_relay::HttpsTunnel>,
     pub tab: ui::Tab,
@@ -198,6 +199,7 @@ impl Default for Mcp {
             pending: Vec::new(),
             confirm: VecDeque::new(),
             panel_open: false,
+            open_chatgpt_until: None,
             tunnel: None,
             https_tunnel: None,
             tab: ui::Tab::Connect,
@@ -305,7 +307,10 @@ impl Mcp {
                     port,
                     self.shared.clone(),
                 ) {
-                    Ok(tunnel) => self.https_tunnel = Some(tunnel),
+                    Ok(tunnel) => {
+                        self.https_tunnel = Some(tunnel);
+                        self.settings.keep_connected = true;
+                    }
                     Err(error) => self.error = Some(error),
                 }
                 self.sync_android_foreground_service();
@@ -314,8 +319,21 @@ impl Mcp {
         }
     }
 
+    fn disconnect_web_tunnel(&mut self, ctx: &egui::Context) {
+        self.open_chatgpt_until = None;
+        self.settings.keep_connected = false;
+        self.settings.enabled = false;
+        self.tunnel = None;
+        self.https_tunnel = None;
+        self.sync_server(ctx);
+        self.save_settings();
+    }
+
     pub fn toggle_public_tunnel(&mut self) {
         if self.https_tunnel.take().is_some() || self.tunnel.take().is_some() {
+            self.open_chatgpt_until = None;
+            self.settings.keep_connected = false;
+            self.save_settings();
             self.sync_android_foreground_service();
             return;
         }
@@ -334,16 +352,12 @@ impl Mcp {
         }
     }
 
-    fn sync_android_foreground_service(&self) {
+    pub(crate) fn sync_android_foreground_service(&self) {
         #[cfg(target_os = "android")]
         {
             let active = self.server.is_some();
             crate::android::jni::set_mcp_foreground_service_active(active);
         }
-    }
-
-    pub fn has_urgent_work(&self) -> bool {
-        !self.pending.is_empty() || !self.confirm.is_empty()
     }
 
     /// Re-registers the active tunnel with the relay after `connect_code`,
@@ -362,6 +376,8 @@ impl Mcp {
     /// re-registers with the relay if the public tunnel is active.
     pub fn regenerate_connect_code(&mut self) {
         self.settings.regenerate_connect_code();
+        self.open_chatgpt_until = None;
+        self.settings.keep_connected = false;
         self.https_tunnel = None;
         self.save_settings();
         self.sync_tunnel_relay();
@@ -505,8 +521,15 @@ impl crate::app::Editor {
     /// The MCP server's frame: settings, listening, calls, pending work.
     pub fn mcp_tick(&mut self, ctx: &egui::Context) {
         let keep = crate::layout_store::enabled(&self.harness);
+        let first_tick = !self.mcp.started;
         self.mcp.init(keep);
-        self.mcp.sync_server(ctx);
+        if first_tick && self.mcp.settings.enabled && self.mcp.settings.keep_connected
+            && !self.mcp.settings.kingart_relay.trim().is_empty()
+        {
+            self.mcp.start_web_tunnel(ctx);
+        } else {
+            self.mcp.sync_server(ctx);
+        }
         self.mcp.output.sync(&self.game.log, self.game.log_drained);
         let rev = (self.game.doc.id, self.game.doc.revision);
         if (self.mcp.doc_rev.0, self.mcp.doc_rev.1) != rev {

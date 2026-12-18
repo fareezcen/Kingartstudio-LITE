@@ -220,3 +220,13 @@ pub unsafe extern "C" fn Java_com_logosforgestudios_rustudio_RustudioActivity_na
 ) {
     unsafe { rustudio::android::storage::jni_on_saf_document_opened(env, uri) };
 }
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_logosforgestudios_rustudio_McpForegroundService_nativeMcpServiceState(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    active: u8,
+) {
+    rustudio::android::jni::note_mcp_foreground_service(active != 0);
+}

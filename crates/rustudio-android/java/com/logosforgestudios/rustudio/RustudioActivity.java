@@ -787,9 +787,9 @@ public class RustudioActivity extends NativeActivity {
         installCapturedPointerListenerIfNeeded(captureView);
     }
 
-    public void setMcpForegroundServiceActive(final boolean active) {
-        if (mcpServiceRunning == active) {
-            return;
+    public boolean setMcpForegroundServiceActive(final boolean active) {
+        if (mcpServiceRunning == active && (!active || McpForegroundService.running)) {
+            return true;
         }
         mcpServiceRunning = active;
         try {
@@ -805,9 +805,11 @@ public class RustudioActivity extends NativeActivity {
                 intent.setAction(McpForegroundService.ACTION_STOP);
                 stopService(intent);
             }
+            return true;
         } catch (Throwable t) {
             mcpServiceRunning = false;
             android.util.Log.w("RustudioMcp", "Failed to update McpForegroundService (active=" + active + ")", t);
+            return false;
         }
     }
 

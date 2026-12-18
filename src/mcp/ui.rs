@@ -300,6 +300,9 @@ impl Editor {
             .collapsible(false)
             .show(ctx, |ui| self.mcp_panel(ui));
         self.mcp.panel_open = open;
+        if !open {
+            self.mcp.open_chatgpt_until = None;
+        }
         if let Some(r) = ctx.memory(|m| m.area_rect(egui::Id::new("mcp_panel"))) {
             self.ui_rects.insert("mcp.panel", r);
         }
@@ -414,6 +417,10 @@ impl Editor {
                         .min_size(Vec2::new(72.0, 28.0));
                     if ui.add(toggle_btn).clicked() {
                         self.mcp.settings.enabled = !on;
+                        if on {
+                            self.mcp.settings.keep_connected = false;
+                            self.mcp.open_chatgpt_until = None;
+                        }
                         self.mcp.save_settings();
                     }
                     if self.mcp.error.is_some() {
@@ -737,6 +744,16 @@ impl Editor {
     fn chatgpt_connection_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
         let tunnel = self.mcp.tunnel_state();
         let permanent_ready = tunnel.relay_registered && !tunnel.connecting;
+        if let Some(deadline) = self.mcp.open_chatgpt_until {
+            if permanent_ready {
+                self.mcp.open_chatgpt_until = None;
+                if Instant::now() <= deadline {
+                    crate::browser::open_url(ui.ctx(), CHATGPT_WEB);
+                }
+            } else if Instant::now() > deadline || self.mcp.error.is_some() {
+                self.mcp.open_chatgpt_until = None;
+            }
+        }
         let connector = if permanent_ready {
             tunnel.permanent_url.clone()
         } else if tunnel.relay_error.is_some() && self.mcp.settings.require_token {
@@ -757,7 +774,7 @@ impl Editor {
                 if relay.lost_focus() {
                     self.mcp.save_settings();
                 }
-                ui.small("Kingartstudio HTTPS relay URL. Leave blank to try the legacy tunnel.");
+                ui.small("Kingartstudio HTTPS relay URL.");
             }
             if let Some(error) = self.mcp.error.as_ref().or(tunnel.error.as_ref()) {
                 ui.colored_label(t.danger, error);
@@ -770,22 +787,26 @@ impl Editor {
             } else if tunnel.running {
                 ui.label("Connecting MCP tunnel…");
             } else {
-                ui.label("Start MCP to connect ChatGPT to the open project.");
+                ui.label("Connect once to use AI with this project. Kingartstudio will reconnect when reopened.");
             }
 
             ui.horizontal_wrapped(|ui| {
-                if tunnel.running && tunnel.error.is_none() {
-                    if ui.button("Disconnect MCP").clicked() {
-                        self.mcp.toggle_public_tunnel();
-                    }
-                } else if ui.button("Start MCP").clicked() {
-                    self.mcp.start_web_tunnel(ui.ctx());
-                }
                 if let Some(url) = &connector {
-                    copy_button(ui, t, "chatgpt_quick_url", "Copy MCP URL", url, true);
+                    if ui.button("Open ChatGPT Web").clicked() {
+                        crate::browser::open_url(ui.ctx(), CHATGPT_WEB);
+                    }
+                    copy_button(ui, t, "chatgpt_quick_url", "Copy setup link", url, false);
+                } else if !tunnel.running || tunnel.error.is_some() {
+                    let configured = !self.mcp.settings.kingart_relay.trim().is_empty();
+                    if ui.add_enabled(configured, egui::Button::new("Connect and open ChatGPT")).clicked() {
+                        self.mcp.start_web_tunnel(ui.ctx());
+                        if self.mcp.error.is_none() {
+                            self.mcp.open_chatgpt_until = Some(Instant::now() + Duration::from_secs(25));
+                        }
+                    }
                 }
-                if ui.button("Open ChatGPT Web").clicked() {
-                    crate::browser::open_url(ui.ctx(), CHATGPT_WEB);
+                if tunnel.running && ui.button("Disconnect").clicked() {
+                    self.mcp.disconnect_web_tunnel(ui.ctx());
                 }
             });
             ui.label(

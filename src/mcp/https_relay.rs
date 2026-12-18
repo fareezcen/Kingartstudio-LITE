@@ -113,6 +113,7 @@ fn run(
     let local_url = format!("http://127.0.0.1:{port}/mcp");
     let poll_url = format!("{endpoint}/poll");
     let close_url = format!("{endpoint}/close");
+    let mut retry_delay = Duration::from_secs(2);
     while !stop.load(Ordering::Acquire) {
         let work = relay
             .post(&poll_url)
@@ -140,6 +141,9 @@ fn run(
                 .err()
                 .map(|error| format!("HTTPS relay unavailable: {error}"));
         }
+        if work.is_ok() {
+            retry_delay = Duration::from_secs(2);
+        }
         match work {
             Ok(Some(request)) if !stop.load(Ordering::Acquire) => {
                 let token = shared.lock().unwrap().token.clone();
@@ -163,7 +167,13 @@ fn run(
                     }
                 }
             }
-            Err(_) => thread::sleep(Duration::from_secs(2)),
+            Err(_) => {
+                let deadline = std::time::Instant::now() + retry_delay;
+                while !stop.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+            }
             _ => (),
         }
     }
