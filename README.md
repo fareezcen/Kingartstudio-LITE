@@ -1,4 +1,4 @@
-# Kingartstudio
+# Kingartstudio [Beginner Friendly]
 
 <img src="assets/icons/kingartstudio.svg" alt="Orange T. rex biting the Roblox symbol" width="128">
 
