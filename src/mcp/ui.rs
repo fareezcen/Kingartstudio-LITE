@@ -753,7 +753,7 @@ impl Editor {
         }
         card_frame(t).show(ui, |ui| {
             ui.heading("MCP QuickConnect");
-            let tunnel_label = if status.endpoint.is_some() { "Connected" } else if running { "Connecting" } else { "Disconnected" };
+            let tunnel_label = if status.endpoint.is_some() { "Connected" } else if running && !status.phase.is_empty() { status.phase } else if running { "Connecting" } else { "Disconnected" };
             let relay = if self.mcp.port().is_some() { "Running" } else { "Stopped" };
             ui.label(format!("Tunnel: {tunnel_label} · MCP Relay: {relay}"));
             if let Some(error) = self.mcp.quick_error.as_ref().or(status.error.as_ref()) {

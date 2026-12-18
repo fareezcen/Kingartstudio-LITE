@@ -16,6 +16,7 @@ use super::server::Shared;
 pub(super) struct Status {
     pub endpoint: Option<String>,
     pub error: Option<String>,
+    pub phase: &'static str,
 }
 
 #[derive(Default)]
@@ -77,14 +78,26 @@ fn run(process: &Process, executable: PathBuf, port: u16, shared: Arc<Mutex<Shar
         .build()
         .into();
     let mut delay = 2;
+    let mut protocol = "http2";
     while !process.stopped.load(Ordering::Acquire) {
-        let attempt = run_attempt(process, &executable, port, &shared, &agent);
+        {
+            let mut status = process.status.lock().unwrap();
+            status.endpoint = None;
+            status.phase = if protocol == "http2" {
+                "Starting Cloudflare (HTTP/2)"
+            } else {
+                "Trying Cloudflare (QUIC)"
+            };
+        }
+        let attempt = run_attempt(process, &executable, port, &shared, &agent, protocol);
+        protocol = if protocol == "http2" { "quic" } else { "http2" };
         stop_child(process);
         if process.stopped.load(Ordering::Acquire) {
             break;
         }
         *process.status.lock().unwrap() = Status {
             endpoint: None,
+            phase: "Waiting to retry",
             error: Some(
                 attempt
                     .err()
@@ -105,6 +118,7 @@ fn run_attempt(
     port: u16,
     shared: &Mutex<Shared>,
     agent: &ureq::Agent,
+    protocol: &str,
 ) -> Result<(), String> {
     let mut child_slot = process.child.lock().unwrap();
     if process.stopped.load(Ordering::Acquire) {
@@ -116,7 +130,7 @@ fn run_attempt(
             "tunnel",
             "--no-autoupdate",
             "--protocol",
-            "http2",
+            protocol,
             "--metrics",
             "127.0.0.1:0",
             "--url",
@@ -153,9 +167,11 @@ fn run_attempt(
             }
         }
     });
-    let mut origin = None;
+    let mut endpoint = None;
     let mut probe_at = Instant::now();
-    let mut last_ok = Instant::now();
+    let mut hostname_deadline = Instant::now() + Duration::from_secs(28);
+    let mut connected = false;
+    let mut misses = 0;
     let result = loop {
         if process.stopped.load(Ordering::Acquire) {
             break Ok(());
@@ -167,53 +183,80 @@ fn run_attempt(
             .as_mut()
             .and_then(|child| child.try_wait().ok().flatten());
         if let Some(exit) = exit {
-            break Err(format!("Cloudflared exited ({exit}). Retrying…"));
+            break Err(format!(
+                "Cloudflared exited ({exit}). Trying the other transport…"
+            ));
         }
         match discovered.recv_timeout(Duration::from_millis(250)) {
-            Ok(url) => origin = Some(url),
-            Err(mpsc::RecvTimeoutError::Timeout) => (),
+            Ok(url) if endpoint.is_none() => {
+                endpoint = Some(format!("{url}/mcp"));
+                hostname_deadline = Instant::now() + Duration::from_secs(22);
+                process.status.lock().unwrap().phase = "Checking MCP over HTTPS";
+            }
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => (),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break Err("Cloudflared output closed. Retrying…".into())
+                break Err("Cloudflared output closed. Retrying…".into());
             }
         }
-        if let Some(origin) = &origin {
-            if Instant::now() >= probe_at {
-                let token = shared.lock().unwrap().token.clone();
-                let authenticated = agent
-                    .get(format!("{origin}/mcp"))
-                    .header("Authorization", format!("Bearer {token}"))
-                    .call()
-                    .is_ok_and(|reply| {
-                        reply.status().as_u16() == 405
-                            && reply
-                                .headers()
-                                .get("allow")
-                                .is_some_and(|value| value == "POST, DELETE")
-                    });
-                *process.status.lock().unwrap() = if authenticated {
-                    last_ok = Instant::now();
-                    Status {
-                        endpoint: Some(format!("{origin}/mcp")),
-                        error: None,
-                    }
-                } else {
-                    Status {
-                        endpoint: None,
-                        error: None,
-                    }
-                };
-                probe_at = Instant::now() + Duration::from_secs(4);
-            }
-        }
-        if last_ok.elapsed() > Duration::from_secs(45) {
+        let now = Instant::now();
+        if endpoint.is_none() && now >= hostname_deadline {
             break Err(
-                "Cloudflare could not reach the authenticated MCP endpoint. Retrying…".into(),
+                "Cloudflare did not assign a tunnel URL. Trying the other transport…".into(),
             );
+        }
+        if let Some(url) = endpoint.as_ref().filter(|_| now >= probe_at) {
+            let token = shared.lock().unwrap().token.clone();
+            match probe_mcp(agent, url, &token) {
+                Ok(()) => {
+                    connected = true;
+                    misses = 0;
+                    *process.status.lock().unwrap() = Status {
+                        endpoint: Some(url.clone()),
+                        phase: "Connected",
+                        error: None,
+                    };
+                }
+                Err(error) => {
+                    misses += 1;
+                    process.status.lock().unwrap().error = Some(error.clone());
+                    if (!connected && Instant::now() >= hostname_deadline)
+                        || (connected && misses >= 3)
+                    {
+                        break Err(error);
+                    }
+                }
+            }
+            probe_at = Instant::now() + Duration::from_secs(if connected { 4 } else { 1 });
         }
     };
     stop_child(process);
     let _ = reader.join();
     result
+}
+
+fn probe_mcp(agent: &ureq::Agent, endpoint: &str, token: &str) -> Result<(), String> {
+    let mut reply = agent
+        .post(endpoint)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept", "application/json, text/event-stream")
+        .header("Content-Type", "application/json")
+        .send(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+        .map_err(|_| "Could not reach the Quick Tunnel over HTTPS.".to_owned())?;
+    let status = reply.status().as_u16();
+    if status != 200 {
+        return Err(format!("MCP over HTTPS returned HTTP {status}."));
+    }
+    let body: serde_json::Value = reply
+        .body_mut()
+        .with_config()
+        .limit(4096)
+        .read_json()
+        .map_err(|_| "The HTTPS endpoint did not return an MCP response.".to_owned())?;
+    if body["jsonrpc"] == "2.0" && body["id"] == 1 && body["result"].is_object() {
+        Ok(())
+    } else {
+        Err("The HTTPS endpoint did not acknowledge the MCP ping.".into())
+    }
 }
 
 fn quick_origin(line: &str) -> Option<&str> {

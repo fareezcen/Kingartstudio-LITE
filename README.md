@@ -18,6 +18,10 @@ In an APK with Cloudflared bundled, tap **AI → Auto Setup HTTPS**. The app sta
 
 **Stop Tunnel** closes the public connection. **Reconnect** starts a new tunnel with a new URL, which must be updated in the external client. Android's foreground service keeps the connection available while the app process is alive. Quick Tunnels are temporary and do not support SSE. The MCP server uses JSON responses over Streamable HTTP. The existing self-hosted relay remains available for a fixed URL.
 
+QuickConnect tries HTTP/2 and QUIC when establishing the tunnel and checks the authenticated MCP endpoint with JSON-RPC ping. If the ChatGPT plugin dialog itself reports a temporary service error, check [OpenAI Status](https://status.openai.com/) and retry from the same workspace with a current endpoint.
+
+An OpenAI `tunnel_…` ID is a separate option for private ChatGPT or Codex access. It requires a Platform tunnel associated with the target workspace, the applicable permissions, and a running OpenAI `tunnel-client` on a host that can reach the MCP server. See [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). For a stable HTTPS URL, use the Kingartstudio relay or a managed tunnel.
+
 To bundle Cloudflared, use Go 1.24.11 and run `tools/android/build-kingart-cloudflared.sh <abi>` for each desired ABI. Then set `KINGART_WITH_CLOUDFLARED=1` when packaging the APK. The build pins Cloudflared to a specific upstream revision and packages it as an Android PIE executable in the installer's native library directory. This increases the APK size. The regular APK can still be built without the executable.
 
 ## Android downloads
