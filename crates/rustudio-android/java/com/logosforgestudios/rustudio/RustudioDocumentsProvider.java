@@ -39,7 +39,7 @@ import java.util.Locale;
  */
 public class RustudioDocumentsProvider extends DocumentsProvider {
     private static final String TAG = "RustudioSAF";
-    public static final String AUTHORITY = "com.logosforgestudios.rustudio.documents";
+    public static final String AUTHORITY = "com.kingartstudio.studio.documents";
 
     private static final String ROOT_ID_INTERNAL = "internal";
     private static final String ROOT_ID_EXTERNAL = "external";
@@ -87,18 +87,18 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
         final File filesDir = context.getFilesDir();
         if (filesDir != null) {
             ensureDirExists(filesDir);
-            addRootRow(result, ROOT_ID_INTERNAL, "Rustudio", "App Data (Settings, State, Logs)", filesDir, iconRes);
+            addRootRow(result, ROOT_ID_INTERNAL, "Kingartstudio", "App Data (Settings, State, Logs)", filesDir, iconRes);
         }
 
         final File externalDir = context.getExternalFilesDir(null);
         if (externalDir != null) {
             ensureDirExists(externalDir);
             if (externalDir.isDirectory()) {
-                addRootRow(result, ROOT_ID_EXTERNAL, "Rustudio", "External Data (Places, Assets)", externalDir, iconRes);
+                addRootRow(result, ROOT_ID_EXTERNAL, "Kingartstudio", "External Data (Places, Assets)", externalDir, iconRes);
                 final File contentDir = new File(externalDir, "content");
                 ensureDirExists(contentDir);
                 if (contentDir.isDirectory()) {
-                    addRootRow(result, ROOT_ID_CONTENT, "Rustudio Content", "Local Content (rbxasset://)", contentDir, iconRes);
+                    addRootRow(result, ROOT_ID_CONTENT, "Kingartstudio Content", "Local Content (rbxasset://)", contentDir, iconRes);
                 }
             }
         }
@@ -107,7 +107,7 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
         if (cacheDir != null) {
             ensureDirExists(cacheDir);
             if (cacheDir.isDirectory()) {
-                addRootRow(result, ROOT_ID_CACHE, "Rustudio", "Cache", cacheDir, iconRes);
+                addRootRow(result, ROOT_ID_CACHE, "Kingartstudio", "Cache", cacheDir, iconRes);
             }
         }
 
@@ -457,13 +457,13 @@ public class RustudioDocumentsProvider extends DocumentsProvider {
         final String displayName;
         if (isRoot) {
             if ((ROOT_ID_EXTERNAL + ":").equals(docId)) {
-                displayName = "Rustudio External Data";
+                displayName = "Kingartstudio External Data";
             } else if ((ROOT_ID_CONTENT + ":").equals(docId)) {
-                displayName = "Rustudio Content";
+                displayName = "Kingartstudio Content";
             } else if ((ROOT_ID_CACHE + ":").equals(docId)) {
-                displayName = "Rustudio Cache";
+                displayName = "Kingartstudio Cache";
             } else {
-                displayName = "Rustudio App Data";
+                displayName = "Kingartstudio App Data";
             }
         } else {
             displayName = file.getName();

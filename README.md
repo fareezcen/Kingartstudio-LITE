@@ -1,3 +1,23 @@
+# Kingartstudio
+
+Kingartstudio (Kindergarten Studio) is a lightweight Android distribution of Rustudio. The app is optimized for a smaller ARM64 download and starts with a collapsed editor ribbon. Use **AI** beside the account controls to start the MCP tunnel, copy the MCP URL and open ChatGPT Web. Roblox sign-in, **Save to Roblox**, and **Publish to Roblox** use the editor's existing account and file menus.
+
+## Connect ChatGPT Web
+
+1. Open a place in Kingartstudio, tap **AI**, then **Start MCP** and **Copy MCP URL** when the link is ready.
+2. Tap **Open ChatGPT Web**. In an [eligible ChatGPT workspace](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), open **Plugins → + → Add custom MCP server** and paste the copied HTTPS URL. Select **No authentication** because the private URL already contains the credential.
+3. Select the app in your ChatGPT conversation. Keep Kingartstudio running. Return to the editor for any tool approvals. **Disconnect MCP** closes the public tunnel.
+
+**Relay:** For a stable endpoint, run the [Kingartstudio HTTPS relay](mcp-relay/kingartstudio/README.md) and enter its public HTTPS origin in **AI**. The upstream shared relay currently returns HTTP 402. Leaving the relay field blank uses the legacy tunnel when available.
+
+## Build the ARM64 APK
+
+Use Linux x86-64, Rust stable with the `aarch64-linux-android` target, an Android NDK, SDK Platform 33, Build Tools 35.0.0, JDK 17+, and Python with PyYAML. Set `ANDROID_HOME`, `ANDROID_NDK_HOME`, `KINGART_KEYSTORE`, and `KINGART_KEYSTORE_PASSWORD`, then run `tools/android/build-kingartstudio.sh` from the checkout. It writes `target/kingartstudio-arm64.apk`, or the path set in `KINGART_OUTPUT`.
+
+The upstream project is [GoyDevv/Rustudio-Android](https://github.com/GoyDevv/Rustudio-Android). Kingartstudio inherits its GPL-3.0-only license. The original Rustudio documentation follows.
+
+---
+
 <div align="center">
 
 

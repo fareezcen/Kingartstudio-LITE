@@ -157,7 +157,7 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             tab: RibbonTab::Home,
-            ribbon_collapsed: false,
+            ribbon_collapsed: cfg!(target_os = "android"),
             collapsed_toolbar_rects: Vec::new(),
             run_type: RunType::Test,
             server_client_count: 2,

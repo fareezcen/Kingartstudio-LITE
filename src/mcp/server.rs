@@ -457,7 +457,11 @@ pub fn handle_message(msg: &J, info: &J, call: &mut dyn FnMut(&str, J) -> ToolRe
             let mut r = ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "rustudio", "title": "RuStudio", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": {
+                    "name": if cfg!(target_os = "android") { "kingartstudio" } else { "rustudio" },
+                    "title": if cfg!(target_os = "android") { "Kingartstudio" } else { "RuStudio" },
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
                 "instructions": instructions(info),
             }));
             r.initialized = Some(client);

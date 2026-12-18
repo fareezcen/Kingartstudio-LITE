@@ -18,19 +18,21 @@ use crate::studio_ui::theme::ThemePalette;
 /// The panel's pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Tab {
-    #[default]
     Settings,
+    #[default]
     Connect,
     Activity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum ClientGuide {
-    #[default]
     Claude,
+    #[default]
     ChatGpt,
     CliJson,
 }
+
+const CHATGPT_WEB: &str = "https://chatgpt.com/";
 
 const GREEN: Color32 = Color32::from_rgb(72, 199, 116);
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_millis(1800);
@@ -248,8 +250,13 @@ impl Editor {
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(r, 6.0, bg);
-        let icon_r = egui::Rect::from_center_size(r.center(), Vec2::splat(16.0));
-        rustudio_engine::ti::paint(ui.painter(), icon_r, "mcp", t.text);
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            "AI",
+            egui::FontId::proportional(12.0),
+            t.text,
+        );
         let dot_pos = egui::pos2(r.max.x - 5.5, r.min.y + 5.5);
         ui.painter().circle_filled(dot_pos, 3.5, col);
         if clients > 0 {
@@ -259,7 +266,7 @@ impl Editor {
             ui.painter().text(bg_pos, egui::Align2::CENTER_CENTER, badge, egui::FontId::proportional(8.5), t.text_on_accent);
         }
         self.ui_rects.insert("mcp.button", r);
-        if resp.on_hover_text(format!("MCP server: {text}")).clicked() {
+        if resp.on_hover_text(format!("ChatGPT and MCP · {text}")).clicked() {
             self.mcp.panel_open = !self.mcp.panel_open;
         }
     }
@@ -279,7 +286,7 @@ impl Editor {
         let at = egui::pos2(at.x.min(ctx.content_rect().right() - 8.0), at.y);
         let max_w = (ctx.content_rect().width() - 16.0).clamp(300.0, 600.0);
         let max_h = (ctx.content_rect().height() - 68.0).clamp(260.0, 780.0);
-        egui::Window::new("MCP Studio Bridge")
+        egui::Window::new("Kingartstudio AI")
             .id(egui::Id::new("mcp_panel"))
             .order(egui::Order::Foreground)
             .open(&mut open)
@@ -300,8 +307,6 @@ impl Editor {
 
     fn mcp_panel(&mut self, ui: &mut egui::Ui) {
         let t = crate::studio_ui::theme::current();
-        self.mcp_status_banner_ui(ui, &t);
-        ui.add_space(8.0);
 
         // Modern segmented navigation bar.
         egui::Frame::new()
@@ -344,7 +349,11 @@ impl Editor {
             .auto_shrink([false, false])
             .show(ui, |ui| match self.mcp.tab {
                 Tab::Connect => self.mcp_connect_ui(ui, &t),
-                Tab::Settings => self.mcp_settings_ui(ui, &t),
+                Tab::Settings => {
+                    self.mcp_status_banner_ui(ui, &t);
+                    ui.add_space(8.0);
+                    self.mcp_settings_ui(ui, &t);
+                }
                 Tab::Activity => self.mcp_activity_ui(ui, &t),
             });
     }
@@ -719,6 +728,76 @@ impl Editor {
     }
 
     fn mcp_connect_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
+        self.chatgpt_connection_ui(ui, t);
+        ui.add_space(8.0);
+        egui::CollapsingHeader::new("Link controls and other clients")
+            .show(ui, |ui| self.mcp_advanced_connect_ui(ui, t));
+    }
+
+    fn chatgpt_connection_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
+        let tunnel = self.mcp.tunnel_state();
+        let permanent_ready = tunnel.relay_registered && !tunnel.connecting;
+        let connector = if permanent_ready {
+            tunnel.permanent_url.clone()
+        } else if tunnel.relay_error.is_some() && self.mcp.settings.require_token {
+            tunnel.public_url.as_deref()
+                .map(|url| connector_url(url, &self.mcp.settings.token))
+        } else {
+            None
+        };
+
+        card_frame(t).show(ui, |ui| {
+            ui.heading("ChatGPT Web");
+            if !tunnel.running {
+                let relay = ui.add(
+                    egui::TextEdit::singleline(&mut self.mcp.settings.kingart_relay)
+                        .hint_text("https://your-relay.example")
+                        .desired_width(ui.available_width()),
+                );
+                if relay.lost_focus() {
+                    self.mcp.save_settings();
+                }
+                ui.small("Kingartstudio HTTPS relay URL. Leave blank to try the legacy tunnel.");
+            }
+            if let Some(error) = self.mcp.error.as_ref().or(tunnel.error.as_ref()) {
+                ui.colored_label(t.danger, error);
+            } else if permanent_ready {
+                ui.colored_label(t.success, "MCP link ready");
+            } else if connector.is_some() {
+                ui.colored_label(t.warning, "Relay unavailable. This temporary link changes when the tunnel restarts.");
+            } else if let Some(error) = tunnel.relay_error.as_ref() {
+                ui.colored_label(t.warning, error);
+            } else if tunnel.running {
+                ui.label("Connecting MCP tunnel…");
+            } else {
+                ui.label("Start MCP to connect ChatGPT to the open project.");
+            }
+
+            ui.horizontal_wrapped(|ui| {
+                if tunnel.running && tunnel.error.is_none() {
+                    if ui.button("Disconnect MCP").clicked() {
+                        self.mcp.toggle_public_tunnel();
+                    }
+                } else if ui.button("Start MCP").clicked() {
+                    self.mcp.start_web_tunnel(ui.ctx());
+                }
+                if let Some(url) = &connector {
+                    copy_button(ui, t, "chatgpt_quick_url", "Copy MCP URL", url, true);
+                }
+                if ui.button("Open ChatGPT Web").clicked() {
+                    crate::browser::open_url(ui.ctx(), CHATGPT_WEB);
+                }
+            });
+            ui.label(
+                "First time in an eligible ChatGPT workspace: open Plugins → + → Add custom MCP server. Paste the secret MCP URL and choose No authentication.",
+            );
+            if connector.is_some() {
+                ui.label("Keep the MCP URL private. It grants access to this session.");
+            }
+        });
+    }
+
+    fn mcp_advanced_connect_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
         self.mcp_permanent_link_hero_card(ui, t);
         ui.add_space(10.0);
 
@@ -804,7 +883,7 @@ impl Editor {
                 }
                 ClientGuide::ChatGpt => {
                     ui.label(
-                        RichText::new("Connect Rustudio to ChatGPT using a native MCP Connector (or the Rustudio Custom GPT):")
+                        RichText::new("Connect Kingartstudio to ChatGPT using a native MCP Connector (or the Rustudio Custom GPT):")
                             .small()
                             .color(t.text_muted),
                     );
@@ -814,9 +893,9 @@ impl Editor {
                         ui.horizontal(|ui| {
                             status_pill(ui, "1", alpha_tint(t.accent, 36), t.accent);
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("Enable Developer Mode").size(12.0).strong().color(t.text));
+                                ui.label(RichText::new("Open ChatGPT Plugins").size(12.0).strong().color(t.text));
                                 ui.label(
-                                    RichText::new("In ChatGPT, open Settings -> Apps & Connectors -> Advanced settings and turn on Developer Mode.")
+                                    RichText::new("In an eligible ChatGPT workspace, open Plugins and select + → Add custom MCP server.")
                                         .small()
                                         .color(t.text_dim),
                                 );
@@ -829,14 +908,14 @@ impl Editor {
                     sub_box_frame(t).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             status_pill(ui, "2", alpha_tint(t.accent, 36), t.accent);
-                            ui.label(RichText::new("Create Connector & Paste Permanent URL").size(12.0).strong().color(t.text));
+                            ui.label(RichText::new("Paste the Permanent URL").size(12.0).strong().color(t.text));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 copy_button(ui, t, "chatgpt_url", "Copy Permanent URL", &perm_url, true);
                             });
                         });
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("Open Settings -> Connectors -> Create, paste the Permanent URL, and select Authentication: No authentication.")
+                            RichText::new("Paste the Permanent URL in Connection and select Authentication: No authentication.")
                                 .small()
                                 .color(t.text_dim),
                         );
@@ -855,7 +934,7 @@ impl Editor {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new("Keep the Tunnel Running").size(12.0).strong().color(t.text));
                                 ui.label(
-                                    RichText::new("Start the tunnel above before sending commands. On Android, Rustudio runs a background Foreground Service so MCP stays alive while switching apps.")
+                                    RichText::new("Start the tunnel above before sending commands. On Android, Kingartstudio runs a background Foreground Service so MCP stays alive while switching apps.")
                                         .small()
                                         .color(t.text_dim),
                                 );

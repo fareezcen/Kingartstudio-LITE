@@ -152,6 +152,8 @@ pub struct McpSettings {
     /// Base URL of the Rustudio MCP relay (e.g. `https://rustudio-mcp.vercel.app`).
     #[serde(default = "default_relay_url")]
     pub relay_url: String,
+    /// Optional HTTPS relay for the outbound-only Kingartstudio transport.
+    pub kingart_relay: String,
     pub groups: Groups,
     pub confirm: Confirm,
 }
@@ -169,6 +171,7 @@ impl Default for McpSettings {
             token: String::new(),
             connect_code: String::new(),
             relay_url: default_relay_url(),
+            kingart_relay: String::new(),
             groups: Groups::default(),
             confirm: Confirm::Live,
         }

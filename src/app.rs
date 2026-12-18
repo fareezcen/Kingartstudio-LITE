@@ -6404,7 +6404,7 @@ impl RustudioApp {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         crate::icons::logo(ui, 18.0);
                         ui.label(
-                            RichText::new("rustudio")
+                            RichText::new(if cfg!(target_os = "android") { "Kingartstudio" } else { "rustudio" })
                                 .size(14.0)
                                 .strong()
                                 .color(theme::current().text),

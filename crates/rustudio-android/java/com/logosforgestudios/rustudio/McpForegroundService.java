@@ -21,7 +21,7 @@ public class McpForegroundService extends Service {
 
     private static final String TAG = "RustudioMcp";
     private static final String CHANNEL_ID = "rustudio_mcp_server";
-    private static final String CHANNEL_NAME = "Rustudio MCP Server";
+    private static final String CHANNEL_NAME = "Kingartstudio MCP Server";
     private static final String CHANNEL_DESC = "MCP server running in background";
     private static final int NOTIFICATION_ID = 0x52534D43;
 

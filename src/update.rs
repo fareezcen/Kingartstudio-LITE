@@ -189,7 +189,8 @@ fn hero_secondary_button(ui: &mut egui::Ui, width: f32, label: &str) -> egui::Re
 impl Updater {
     pub fn start() -> Self {
         let stage = Arc::new(Mutex::new(Stage::Checking));
-        let off = !rustudio_core::rustudio_settings::update_check();
+        // Kingartstudio has its own Android package and signing identity.
+        let off = cfg!(target_os = "android") || !rustudio_core::rustudio_settings::update_check();
         if off {
             *stage.lock().unwrap() = Stage::Current;
         } else {

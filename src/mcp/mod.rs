@@ -24,6 +24,7 @@
 
 pub mod bridge;
 pub mod eclipse;
+mod https_relay;
 mod exec;
 mod exec_extra;
 pub mod project_apply;
@@ -167,6 +168,7 @@ pub struct Mcp {
     pub(crate) confirm: VecDeque<(Job, u64, Instant)>,
     pub panel_open: bool,
     pub tunnel: Option<tunnel::PublicTunnel>,
+    https_tunnel: Option<https_relay::HttpsTunnel>,
     pub tab: ui::Tab,
     pub output: OutputMirror,
     next_id: u64,
@@ -197,7 +199,8 @@ impl Default for Mcp {
             confirm: VecDeque::new(),
             panel_open: false,
             tunnel: None,
-            tab: ui::Tab::Settings,
+            https_tunnel: None,
+            tab: ui::Tab::Connect,
             output: OutputMirror::default(),
             next_id: 1,
             allow_all: false,
@@ -280,9 +283,39 @@ impl Mcp {
         }
     }
 
+    /// Starts the authenticated local server and public tunnel from the Connect page.
+    fn start_web_tunnel(&mut self, ctx: &egui::Context) {
+        if self.tunnel.is_some() || self.https_tunnel.is_some() {
+            self.toggle_public_tunnel();
+        }
+        if self.error.is_some() {
+            self.retry();
+        }
+        self.settings.enabled = true;
+        self.settings.require_token = true;
+        self.sync_server(ctx);
+        if let Some(port) = self.port() {
+            let relay = self.settings.kingart_relay.trim();
+            if relay.is_empty() {
+                self.toggle_public_tunnel();
+            } else {
+                match https_relay::HttpsTunnel::start(
+                    relay,
+                    self.settings.connect_code.clone(),
+                    port,
+                    self.shared.clone(),
+                ) {
+                    Ok(tunnel) => self.https_tunnel = Some(tunnel),
+                    Err(error) => self.error = Some(error),
+                }
+                self.sync_android_foreground_service();
+            }
+            self.save_settings();
+        }
+    }
+
     pub fn toggle_public_tunnel(&mut self) {
-        if self.tunnel.is_some() {
-            self.tunnel = None;
+        if self.https_tunnel.take().is_some() || self.tunnel.take().is_some() {
             self.sync_android_foreground_service();
             return;
         }
@@ -304,7 +337,7 @@ impl Mcp {
     fn sync_android_foreground_service(&self) {
         #[cfg(target_os = "android")]
         {
-            let active = self.server.is_some() || self.tunnel.is_some();
+            let active = self.server.is_some();
             crate::android::jni::set_mcp_foreground_service_active(active);
         }
     }
@@ -329,11 +362,15 @@ impl Mcp {
     /// re-registers with the relay if the public tunnel is active.
     pub fn regenerate_connect_code(&mut self) {
         self.settings.regenerate_connect_code();
+        self.https_tunnel = None;
         self.save_settings();
         self.sync_tunnel_relay();
     }
 
     pub fn tunnel_state(&self) -> tunnel::TunnelState {
+        if let Some(tunnel) = &self.https_tunnel {
+            return tunnel.snapshot();
+        }
         self.tunnel.as_ref().map(|t| t.snapshot()).unwrap_or_default()
     }
 
@@ -356,7 +393,7 @@ impl Mcp {
         {
             let mut s = self.shared.lock().unwrap();
             s.token = self.settings.token.clone();
-            s.require_token = self.settings.require_token;
+            s.require_token = self.settings.require_token || self.tunnel.is_some() || self.https_tunnel.is_some();
             s.ctx = Some(ctx.clone());
         }
         // A port change restarts it.
@@ -382,6 +419,7 @@ impl Mcp {
 
     fn stop_server(&mut self) {
         self.tunnel = None;
+        self.https_tunnel = None;
         self.server = None;
         self.sync_android_foreground_service();
         self.shared.lock().unwrap().clients.clear();
@@ -477,7 +515,7 @@ impl crate::app::Editor {
         self.mcp_publish_session();
         if self.mcp.panel_open {
             let ts = self.mcp.tunnel_state();
-            if ts.running && (ts.connecting || (!ts.relay_registered && ts.relay_error.is_none())) {
+            if ts.running {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
         }
