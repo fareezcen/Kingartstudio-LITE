@@ -3,7 +3,7 @@
 use egui::{Painter, Rect, Sense, Vec2};
 
 /// The same embedded artwork is used in the chrome and native window icon.
-const LOGO_PNG: &[u8] = include_bytes!("../assets/icons/rustudio-256.png");
+const LOGO_PNG: &[u8] = include_bytes!("../assets/icons/kingartstudio-512.png");
 
 /// Rare splash-screen logo Easter egg (lazily decoded only when triggered).
 const RARE_SPLASH_LOGO_PNG: &[u8] = include_bytes!("../assets/icons/rustudio-splash-rare.png");

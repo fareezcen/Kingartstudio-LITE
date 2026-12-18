@@ -1,5 +1,7 @@
 # Kingartstudio
 
+<img src="assets/icons/kingartstudio.svg" alt="Orange T. rex biting the Roblox symbol" width="128">
+
 Kingartstudio (Kindergarten Studio) is a compact Android editor for Roblox projects. The main bar puts **Project**, **Edit**, **Play / Stop**, **Publish**, **Roblox Account**, and **AI** together. **All tools** opens the full editor.
 
 ## Connect ChatGPT Web
@@ -10,9 +12,32 @@ Kingartstudio (Kindergarten Studio) is a compact Android editor for Roblox proje
 
 Kingartstudio reuses the same private link when it restores an opted-in session. Android can stop services after app termination, a force stop, or system restrictions. Keep the project open and the service active during remote work.
 
-## Build the ARM64 APK
+## Android downloads
 
-Use Linux x86-64, Rust stable with the `aarch64-linux-android` target, an Android NDK, SDK Platform 33, Build Tools 35.0.0, JDK 17+, and Python with PyYAML. Set `ANDROID_HOME`, `ANDROID_NDK_HOME`, `KINGART_KEYSTORE`, and `KINGART_KEYSTORE_PASSWORD`, then run `tools/android/build-kingartstudio.sh` from the checkout. It writes `target/kingartstudio-arm64.apk`, or the path set in `KINGART_OUTPUT`.
+Use the smallest APK that matches your device. The universal APK is available for devices whose architecture is unknown. All builds require Android 8.0 (API 26) or newer.
+
+| APK architecture | Use on |
+| --- | --- |
+| `arm64-v8a` | 64-bit ARM phones and tablets |
+| `armeabi-v7a` | 32-bit ARM phones and tablets |
+| `x86_64` | 64-bit Intel emulators and Android devices |
+| `x86` | 32-bit Intel emulators and Android devices |
+
+The 32-bit builds use the Luau interpreter. The 64-bit builds also support Luau native code. [View releases](https://github.com/fareezcen/Kingartstudio-LITE/releases).
+
+## Build and sign an APK
+
+Use Linux x86-64, Rust stable, Android NDK r29, SDK Platform 33, Build Tools 35.0.0, JDK 17+, and Python with PyYAML. Install the Rust target for each ABI you build. Set `ANDROID_HOME`, `ANDROID_NDK_HOME`, `KINGART_KEYSTORE`, and `KINGART_KEYSTORE_PASSWORD`, then run one of these commands:
+
+```sh
+tools/android/build-kingartstudio.sh arm64-v8a
+tools/android/build-kingartstudio.sh armeabi-v7a
+tools/android/build-kingartstudio.sh x86_64
+tools/android/build-kingartstudio.sh x86
+tools/android/build-kingartstudio.sh arm64-v8a armeabi-v7a x86_64 x86
+```
+
+Single-ABI builds write `target/kingartstudio-<abi>.apk`. Multiple ABIs produce `target/kingartstudio-universal.apk`. Set `KINGART_OUTPUT` to change the path. GitHub Actions builds the four native libraries as separate artifacts. To package those libraries without rebuilding, place each artifact's `librustudio_android.so` under its ABI in `target/kingart-native/` and set `KINGART_USE_PREBUILT=1`. Keep the same signing key when making updates for existing installations.
 
 For a hosted release, set `KINGART_RELAY_URL=https://relay.example.com` before building, or set the same repository variable in GitHub Actions. This pre-fills the relay origin on the phone. Each installation still creates its own private setup link. Blank builds allow the owner to enter an origin later.
 
