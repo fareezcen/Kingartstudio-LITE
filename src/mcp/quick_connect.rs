@@ -171,7 +171,7 @@ fn run_attempt(
     let mut probe_at = Instant::now();
     let mut hostname_deadline = Instant::now() + Duration::from_secs(28);
     let mut connected = false;
-    let mut misses = 0;
+
     let result = loop {
         if process.stopped.load(Ordering::Acquire) {
             break Ok(());
@@ -209,7 +209,6 @@ fn run_attempt(
             match probe_mcp(agent, url, &token) {
                 Ok(()) => {
                     connected = true;
-                    misses = 0;
                     *process.status.lock().unwrap() = Status {
                         endpoint: Some(url.clone()),
                         phase: "Connected",
@@ -217,20 +216,19 @@ fn run_attempt(
                     };
                 }
                 Err(error) => {
-                    misses += 1;
                     *process.status.lock().unwrap() = Status {
                         endpoint: None,
                         phase: "Rechecking MCP over HTTPS",
                         error: Some(error.clone()),
                     };
-                    if (!connected && Instant::now() >= hostname_deadline)
-                        || (connected && misses >= 3)
-                    {
+                    // Restarting a working child invalidates the URL saved by every client.
+                    // Cloudflared can re-establish its edge connection under the same hostname.
+                    if !connected && Instant::now() >= hostname_deadline {
                         break Err(error);
                     }
                 }
             }
-            probe_at = Instant::now() + Duration::from_secs(if connected && misses == 0 { 4 } else { 1 });
+            probe_at = Instant::now() + Duration::from_secs(if connected { 4 } else { 1 });
         }
     };
     stop_child(process);
@@ -246,6 +244,18 @@ fn probe_mcp(agent: &ureq::Agent, endpoint: &str, token: &str) -> Result<(), Str
         .send(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
         .map_err(|_| "Could not reach the Quick Tunnel over HTTPS.".to_owned())?;
     let status = reply.status().as_u16();
+    if status == 530 {
+        // Never show the response body: an error page may echo the secret request URL.
+        let body = reply.body_mut().with_config().limit(64 * 1024).read_to_string()
+            .unwrap_or_default().to_ascii_lowercase();
+        for (code, meaning) in [("1033", "no active tunnel connection"), ("1016", "origin DNS error")] {
+            if [format!("error {code}"), format!("error code: {code}"), format!(">{code}</span>")]
+                .iter().any(|marker| body.contains(marker.as_str()))
+            {
+                return Err(format!("Cloudflare HTTP 530 ({code}: {meaning})."));
+            }
+        }
+    }
     if status != 200 {
         return Err(format!("MCP over HTTPS returned HTTP {status}."));
     }
@@ -343,5 +353,7 @@ mod probe_tests {
                          "fixture").is_ok());
         assert_eq!(probe_mcp(&agent, &mock("530 Origin Error", "{}"), "fixture").unwrap_err(),
                    "MCP over HTTPS returned HTTP 530.");
+        assert_eq!(probe_mcp(&agent, &mock("530 Origin Error", "error code: 1033"), "fixture").unwrap_err(),
+                   "Cloudflare HTTP 530 (1033: no active tunnel connection).");
     }
 }
