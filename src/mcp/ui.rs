@@ -737,7 +737,18 @@ impl Editor {
     fn mcp_connect_ui(&mut self, ui: &mut egui::Ui, t: &ThemePalette) {
         #[cfg(target_os = "android")]
         self.quick_connect_ui(ui, t);
-        self.chatgpt_connection_ui(ui, t);
+        #[cfg(target_os = "android")]
+        let quick_active = self.mcp.quick_tunnel.is_some();
+        #[cfg(not(target_os = "android"))]
+        let quick_active = false;
+        if quick_active {
+            ui.label("Paste Copy Endpoint into the MCP server URL field in ChatGPT. After the tunnel restarts, update the plugin URL.");
+            if ui.button("Open ChatGPT Web").clicked() {
+                crate::browser::open_url(ui.ctx(), CHATGPT_WEB);
+            }
+        } else {
+            self.chatgpt_connection_ui(ui, t);
+        }
         ui.add_space(8.0);
         egui::CollapsingHeader::new("Link controls and other clients")
             .show(ui, |ui| self.mcp_advanced_connect_ui(ui, t));

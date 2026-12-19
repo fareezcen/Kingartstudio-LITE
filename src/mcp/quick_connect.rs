@@ -218,7 +218,11 @@ fn run_attempt(
                 }
                 Err(error) => {
                     misses += 1;
-                    process.status.lock().unwrap().error = Some(error.clone());
+                    *process.status.lock().unwrap() = Status {
+                        endpoint: None,
+                        phase: "Rechecking MCP over HTTPS",
+                        error: Some(error.clone()),
+                    };
                     if (!connected && Instant::now() >= hostname_deadline)
                         || (connected && misses >= 3)
                     {
@@ -226,7 +230,7 @@ fn run_attempt(
                     }
                 }
             }
-            probe_at = Instant::now() + Duration::from_secs(if connected { 4 } else { 1 });
+            probe_at = Instant::now() + Duration::from_secs(if connected && misses == 0 { 4 } else { 1 });
         }
     };
     stop_child(process);
@@ -236,8 +240,7 @@ fn run_attempt(
 
 fn probe_mcp(agent: &ureq::Agent, endpoint: &str, token: &str) -> Result<(), String> {
     let mut reply = agent
-        .post(endpoint)
-        .header("Authorization", format!("Bearer {token}"))
+        .post(format!("{endpoint}/{token}"))
         .header("Accept", "application/json, text/event-stream")
         .header("Content-Type", "application/json")
         .send(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
@@ -298,5 +301,47 @@ mod tests {
         ] {
             assert_eq!(quick_origin(bad), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    use std::io::{BufRead, Write};
+    use std::net::TcpListener;
+
+    fn mock(status: &str, body: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut request = BufReader::new(&mut conn);
+            let mut header = String::new();
+            let mut authorized = false;
+            loop {
+                header.clear();
+                if request.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+                authorized |= header.trim() == "POST /mcp/fixture HTTP/1.1";
+            }
+            assert!(authorized);
+            conn.write_all(response.as_bytes()).unwrap();
+        });
+        endpoint
+    }
+
+    #[test]
+    fn verifies_ping_and_reports_gateway_status() {
+        let agent = ureq::Agent::config_builder().http_status_as_error(false)
+            .proxy(None).build().into();
+        assert!(probe_mcp(&agent, &mock("200 OK", r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+                         "fixture").is_ok());
+        assert_eq!(probe_mcp(&agent, &mock("530 Origin Error", "{}"), "fixture").unwrap_err(),
+                   "MCP over HTTPS returned HTTP 530.");
     }
 }
