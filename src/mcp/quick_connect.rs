@@ -1,5 +1,5 @@
 //! Cloudflare Quick Tunnel for the existing authenticated loopback MCP server.
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -78,7 +78,7 @@ fn run(process: &Process, executable: PathBuf, port: u16, shared: Arc<Mutex<Shar
         .build()
         .into();
     let mut delay = 2;
-    let mut protocol = "http2";
+    let mut protocol = "auto";
     while !process.stopped.load(Ordering::Acquire) {
         {
             let mut status = process.status.lock().unwrap();
@@ -86,11 +86,11 @@ fn run(process: &Process, executable: PathBuf, port: u16, shared: Arc<Mutex<Shar
             status.phase = if protocol == "http2" {
                 "Starting Cloudflare (HTTP/2)"
             } else {
-                "Trying Cloudflare (QUIC)"
+                "Connecting to Cloudflare (automatic transport)"
             };
         }
         let attempt = run_attempt(process, &executable, port, &shared, &agent, protocol);
-        protocol = if protocol == "http2" { "quic" } else { "http2" };
+        protocol = if protocol == "auto" { "http2" } else { "auto" };
         stop_child(process);
         if process.stopped.load(Ordering::Acquire) {
             break;
@@ -131,12 +131,13 @@ fn run_attempt(
             "--no-autoupdate",
             "--protocol",
             protocol,
+            "--stdin-control",
             "--metrics",
             "127.0.0.1:0",
             "--url",
         ])
         .arg(format!("http://127.0.0.1:{port}"))
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     // Android can kill the editor without running Rust destructors.
@@ -155,6 +156,7 @@ fn run_attempt(
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not launch bundled Cloudflared: {error}"))?;
+    let mut control = child.stdin.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     *child_slot = Some(child);
     drop(child_slot);
@@ -171,6 +173,8 @@ fn run_attempt(
     let mut probe_at = Instant::now();
     let mut hostname_deadline = Instant::now() + Duration::from_secs(28);
     let mut connected = false;
+    let mut missing_edge_since = None;
+    let mut reconnect_sent = false;
 
     let result = loop {
         if process.stopped.load(Ordering::Acquire) {
@@ -209,6 +213,8 @@ fn run_attempt(
             match probe_mcp(agent, url, &token) {
                 Ok(()) => {
                     connected = true;
+                    missing_edge_since = None;
+                    reconnect_sent = false;
                     *process.status.lock().unwrap() = Status {
                         endpoint: Some(url.clone()),
                         phase: "Connected",
@@ -216,9 +222,22 @@ fn run_attempt(
                     };
                 }
                 Err(error) => {
+                    if connected && error == MISSING_EDGE {
+                        let since = missing_edge_since.get_or_insert_with(Instant::now);
+                        if !reconnect_sent && since.elapsed() >= Duration::from_secs(12) {
+                            // Quick tunnels have a single edge connection. Reconnect it
+                            // inside the same child so the registered hostname survives.
+                            if control.write_all(b"reconnect\n").is_err() {
+                                break Err("Cloudflared control channel closed. Restarting tunnel.".into());
+                            }
+                            reconnect_sent = true;
+                        }
+                    } else {
+                        missing_edge_since = None;
+                    }
                     *process.status.lock().unwrap() = Status {
                         endpoint: None,
-                        phase: "Rechecking MCP over HTTPS",
+                        phase: if reconnect_sent { "Recovering Cloudflare connection" } else { "Rechecking MCP over HTTPS" },
                         error: Some(error.clone()),
                     };
                     // Restarting a working child invalidates the URL saved by every client.
@@ -236,6 +255,8 @@ fn run_attempt(
     result
 }
 
+const MISSING_EDGE: &str = "Cloudflare HTTP 530 (1033: no active tunnel connection).";
+
 fn probe_mcp(agent: &ureq::Agent, endpoint: &str, token: &str) -> Result<(), String> {
     let mut reply = agent
         .post(format!("{endpoint}/{token}"))
@@ -252,7 +273,7 @@ fn probe_mcp(agent: &ureq::Agent, endpoint: &str, token: &str) -> Result<(), Str
             if [format!("error {code}"), format!("error code: {code}"), format!(">{code}</span>")]
                 .iter().any(|marker| body.contains(marker.as_str()))
             {
-                return Err(format!("Cloudflare HTTP 530 ({code}: {meaning})."));
+                return Err(if code == "1033" { MISSING_EDGE.to_owned() } else { format!("Cloudflare HTTP 530 ({code}: {meaning}).") });
             }
         }
     }
